@@ -265,7 +265,9 @@ class MaintenancePersistenceFailureTests(ScopeTestBase):
         self.service = self.server.service
         self.original_state_path = self.service._state_path
         # The state path's parent is a regular file, so no write can succeed there.
-        blocker = Path(tempfile.mkdtemp()) / "not-a-directory"
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        blocker = Path(tmp.name) / "not-a-directory"
         blocker.write_text("x", encoding="utf-8")
         self.service._state_path = blocker / "state.json"
 
