@@ -254,6 +254,37 @@ class MaintenanceStartedOnEitherPageAgreesTests(ScopeTestBase):
         self.assertIn(self.rid, self.coord.paused)
 
 
+class MaintenancePersistenceFailureTests(ScopeTestBase):
+    """A state file that cannot be written refuses the maintenance and rolls it back."""
+
+    def setUp(self) -> None:
+        self.serve(credentials=(OPERATOR,))
+        self.headers = bearer(OPERATOR.token)
+        self.coord = self.server.service.coordinator
+        self.rid = sorted(self.coord.robots)[0]
+        self.service = self.server.service
+        self.original_state_path = self.service._state_path
+        # The state path's parent is a regular file, so no write can succeed there.
+        blocker = Path(tempfile.mkdtemp()) / "not-a-directory"
+        blocker.write_text("x", encoding="utf-8")
+        self.service._state_path = blocker / "state.json"
+
+    def tearDown(self) -> None:
+        self.service._state_path = self.original_state_path
+
+    def test_a_start_that_cannot_be_persisted_is_refused_and_rolled_back(self) -> None:
+        status, payload = self.request(
+            "POST",
+            "/health/maintenance",
+            {"robot_id": self.rid, "action": "start"},
+            headers=self.headers,
+        )
+        self.assertEqual(status, 503, payload)
+        self.assertNotIn(self.rid, self.coord.paused)
+        self.assertFalse(self.coord.health_engine.is_in_maintenance(self.rid))
+        self.assertTrue(self.coord.robots[self.rid].available)
+
+
 class MaintenanceStopReasonTests(ScopeTestBase):
     """The four stop-reason cases the review of #475 raised, held here as regressions."""
 
