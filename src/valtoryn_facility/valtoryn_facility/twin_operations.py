@@ -109,6 +109,10 @@ class OperationsMixin(_Host):
             # operator pause it stops in place with its reservations, and completion only makes it
             # available again if it holds no order, so it can never be handed a second one.
             prof = coord.start_robot_maintenance(robot_id, self.now())
+            # A robot paused only by an e-stop is not an operator's pause: the bay owns that pause,
+            # so completing the maintenance releases it once the stop is cleared (#475).
+            if robot_id in self.robot_estops and robot_id not in self._paused_before_estop:
+                coord._paused_by_maintenance.add(robot_id)
             self._log("maintenance", f"{robot_id} entered maintenance bay", robot_id)
             return prof
 

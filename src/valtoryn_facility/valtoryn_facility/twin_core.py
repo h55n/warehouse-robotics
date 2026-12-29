@@ -19,6 +19,7 @@ from .dispatch import Capability, RobotState
 from .fleet_intelligence import FleetIntelligence
 from .fulfillment_pipeline import FulfillmentPipeline
 from .inventory import InventoryManager
+from .maintenance import MaintenanceManager
 from .orders_oms import OrderManagementSystem
 from .pathfinding import (
     AlgorithmMode,
@@ -81,9 +82,6 @@ class TwinEngineBase:
         self.assistant = WarehouseAssistant(self)
         self.snapshots = SnapshotManager()
         self.coordination = FleetCoordinationEngine(service.facility)
-        # The coordinator's record, not a second one: maintenance started on either page is the
-        # same maintenance on the other (#475).
-        self.maintenance = service.coordinator.maintenance
         self.oms = OrderManagementSystem()
         self.builder = ScenarioBuilderStore()
         self.platform = TwinPlatformHub(self)
@@ -133,6 +131,15 @@ class TwinEngineBase:
     @property
     def facility(self):
         return self.service.facility
+
+    @property
+    def maintenance(self) -> MaintenanceManager:
+        """The coordinator's record, not a second one (#475).
+
+        Read at use: a simulator reset, a snapshot restore or a scenario switch replaces the
+        coordinator and with it the manager, so both pages must follow the new one.
+        """
+        return self.service.coordinator.maintenance
 
     def now(self) -> float:
         return float(self.service._clock())

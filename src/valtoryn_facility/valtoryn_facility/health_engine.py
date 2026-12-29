@@ -323,8 +323,13 @@ class FleetHealthEngine:
         self._scheduled = [job for job in self._scheduled if job["robot_id"] != robot_id]
         if self.maintenance_manager is not None:
             # The shared record forgets the robot too, or a robot that left the fleet stays in a
-            # bay neither page can see (#475).
+            # bay neither page can see and keeps its scheduled work (#475).
             self.maintenance_manager.remove_robot(robot_id)
+            self.maintenance_manager.scheduled = [
+                job
+                for job in self.maintenance_manager.scheduled
+                if job["robot_id"] != robot_id
+            ]
 
     def robot_status(self, robot_id: str) -> HealthStatus:
         a = self.assessments.get(robot_id)
@@ -510,8 +515,20 @@ class FleetHealthEngine:
                 if self.maintenance_manager is not None
                 else list(self._scheduled)
             ),
-            "history": list(self._history),
-            "in_maintenance": sorted(self._in_maintenance),
+            "history": (
+                list(self.maintenance_manager.history)
+                if self.maintenance_manager is not None
+                else list(self._history)
+            ),
+            "in_maintenance": sorted(
+                [
+                    robot_id
+                    for robot_id, profile in self.maintenance_manager.profiles.items()
+                    if profile.in_maintenance
+                ]
+                if self.maintenance_manager is not None
+                else self._in_maintenance
+            ),
             "held_signals": {rid: dict(v) for rid, v in sorted(self._held_signals.items())},
             "seq": self._seq,
         }
@@ -559,8 +576,10 @@ class FleetHealthEngine:
         }
         self._seq = int(data.get("seq", 0))
         if self.maintenance_manager is not None:
-            # A restored fleet keeps its scheduled work and the robots in its bays in the one
-            # record both pages read (#475).
+            # A restored fleet keeps its scheduled work, its bays, its history and its job counter
+            # in the one record both pages read (#475).
             self.maintenance_manager.scheduled = list(self._scheduled)
+            self.maintenance_manager.history = deque(list(self._history), maxlen=120)
+            self.maintenance_manager._seq = max(self._seq, self.maintenance_manager._seq)
             for robot_id in self._in_maintenance:
                 self.maintenance_manager.ensure_robot(robot_id).in_maintenance = True

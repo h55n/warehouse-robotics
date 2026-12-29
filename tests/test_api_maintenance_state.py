@@ -2,7 +2,11 @@
 """Regression tests for maintenance start/complete state checks and pause preservation."""
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
+
+from valtoryn_facility.state_io import load_state, save_state
 
 from tests.test_api_scopes import OPERATOR, ScopeTestBase, bearer
 
@@ -248,6 +252,84 @@ class MaintenanceStartedOnEitherPageAgreesTests(ScopeTestBase):
         status, _ = self._v2("complete")
         self.assertEqual(status, 200)
         self.assertIn(self.rid, self.coord.paused)
+
+
+class MaintenanceStopReasonTests(ScopeTestBase):
+    """The four stop-reason cases the review of #475 raised, held here as regressions."""
+
+    def setUp(self) -> None:
+        self.serve(credentials=(OPERATOR,))
+        self.headers = bearer(OPERATOR.token)
+        self.coord = self.server.service.coordinator
+        self.twin = self.server.service.twin
+        self.rid = sorted(self.coord.robots)[0]
+
+    def _v1(self, action: str):
+        return self.request(
+            "POST", "/health/maintenance", {"robot_id": self.rid, "action": action},
+            headers=self.headers,
+        )
+
+    def _v2(self, action: str):
+        return self.request(
+            "POST", f"/v2/maintenance/{self.rid}/{action}", {}, headers=self.headers
+        )
+
+    def test_an_estop_during_the_maintenance_survives_a_completion_on_the_health_api(self) -> None:
+        status, _ = self._v2("start")
+        self.assertEqual(status, 200)
+        status, _ = self.request("POST", "/v2/estop", {"reason": "stop"}, headers=self.headers)
+        self.assertEqual(status, 200)
+
+        status, done = self._v1("complete")
+        self.assertEqual(status, 200, done)
+        self.assertIn(self.rid, self.coord.paused)
+        self.assertFalse(self.coord.robots[self.rid].available)
+
+        status, _ = self.request("POST", "/v2/estop/release", {}, headers=self.headers)
+        self.assertEqual(status, 200)
+        self.assertNotIn(self.rid, self.coord.paused)
+
+    def test_an_estop_before_the_maintenance_does_not_strand_the_robot(self) -> None:
+        status, _ = self.request("POST", "/v2/estop", {"reason": "stop"}, headers=self.headers)
+        self.assertEqual(status, 200)
+        status, _ = self._v2("start")
+        self.assertEqual(status, 200)
+        status, _ = self.request("POST", "/v2/estop/release", {}, headers=self.headers)
+        self.assertEqual(status, 200)
+        self.assertIn(self.rid, self.coord.paused)
+
+        status, done = self._v1("complete")
+        self.assertEqual(status, 200, done)
+        self.assertNotIn(self.rid, self.coord.paused)
+        self.assertTrue(self.coord.robots[self.rid].available)
+
+    def test_a_reset_leaves_both_pages_on_the_new_coordinator_record(self) -> None:
+        before = self.coord
+        self.twin.reset_simulation(robot_count=len(before.robots))
+        self.coord = self.server.service.coordinator
+        self.assertIsNot(self.coord, before)
+        self.assertIs(self.twin.maintenance, self.coord.maintenance)
+
+        self.rid = sorted(self.coord.robots)[0]
+        status, started = self._v1("start")
+        self.assertEqual(status, 200, started)
+        self.assertTrue(self.twin.maintenance.is_in_maintenance(self.rid))
+
+    def test_a_restart_keeps_the_bay_and_its_pause(self) -> None:
+        status, _ = self._v2("start")
+        self.assertEqual(status, 200)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            save_state(self.coord, path)
+            loaded = load_state(self.server.service.facility, path)
+
+        self.assertTrue(loaded.health_engine.is_in_maintenance(self.rid))
+        self.assertIn(self.rid, loaded._paused_by_maintenance)
+        loaded.complete_robot_maintenance(self.rid, 1.0)
+        self.assertNotIn(self.rid, loaded.paused)
+        self.assertFalse(loaded.health_engine.is_in_maintenance(self.rid))
 
 
 if __name__ == "__main__":

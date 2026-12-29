@@ -238,6 +238,8 @@ class HealthMixin(_Host):
             and robot_id not in self.charge_tasks
             and robot_id not in self.yield_tasks
             and robot_id not in self.paused
+            and robot_id not in self.offline
+            and robot_id not in self.holds
         )
         if idle:
             self.robots[robot_id].available = True
