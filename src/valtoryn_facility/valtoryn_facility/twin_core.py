@@ -19,7 +19,6 @@ from .dispatch import Capability, RobotState
 from .fleet_intelligence import FleetIntelligence
 from .fulfillment_pipeline import FulfillmentPipeline
 from .inventory import InventoryManager
-from .maintenance import MaintenanceManager
 from .orders_oms import OrderManagementSystem
 from .pathfinding import (
     AlgorithmMode,
@@ -72,9 +71,6 @@ class TwinEngineBase:
         # Robots that were already paused (operator pause, VDA startPause, maintenance) when an
         # e-stop took hold of them: clearing the e-stop must not resume those.
         self._paused_before_estop: set[str] = set()
-        # Robots that were already paused (operator pause, VDA startPause) before entering
-        # maintenance: completing maintenance must keep that pause in place.
-        self._paused_before_maintenance: set[str] = set()
         # Dynamic blocks this engine wrote to the coordinator, with any pre-existing entry it
         # shadowed, so syncing obstacles never wipes blocks that came from elsewhere.
         self._synced_blocks: dict[str, dict[str, str | None]] = {"edges": {}, "nodes": {}}
@@ -85,7 +81,9 @@ class TwinEngineBase:
         self.assistant = WarehouseAssistant(self)
         self.snapshots = SnapshotManager()
         self.coordination = FleetCoordinationEngine(service.facility)
-        self.maintenance = MaintenanceManager()
+        # The coordinator's record, not a second one: maintenance started on either page is the
+        # same maintenance on the other (#475).
+        self.maintenance = service.coordinator.maintenance
         self.oms = OrderManagementSystem()
         self.builder = ScenarioBuilderStore()
         self.platform = TwinPlatformHub(self)

@@ -166,5 +166,89 @@ class V2MaintenanceLifecycleTests(ScopeTestBase):
         self.assertIn(self.rid, self.coord.paused)
 
 
+class MaintenanceStartedOnEitherPageAgreesTests(ScopeTestBase):
+    """One record and one effect for the health API and the 3D view's panel (#475)."""
+
+    def setUp(self) -> None:
+        self.serve(credentials=(OPERATOR,))
+        self.headers = bearer(OPERATOR.token)
+        self.coord = self.server.service.coordinator
+        self.twin = self.server.service.twin
+        self.rid = sorted(self.coord.robots)[0]
+
+    def _v1(self, action: str):
+        return self.request(
+            "POST",
+            "/health/maintenance",
+            {"robot_id": self.rid, "action": action},
+            headers=self.headers,
+        )
+
+    def _v2(self, action: str):
+        return self.request(
+            "POST", f"/v2/maintenance/{self.rid}/{action}", {}, headers=self.headers
+        )
+
+    def _v1_in_maintenance(self) -> bool:
+        status, payload = self.request("GET", "/health/fleet", None, headers=self.headers)
+        self.assertEqual(status, 200, payload)
+        for robot in payload["robots"]:
+            if robot["robot_id"] == self.rid:
+                return bool(robot["in_maintenance"])
+        self.fail(f"{self.rid} missing from the v1 health snapshot")
+
+    def test_the_two_pages_read_one_record(self) -> None:
+        self.assertIs(self.twin.maintenance, self.coord.maintenance)
+        self.assertIs(self.coord.health_engine.maintenance_manager, self.coord.maintenance)
+
+    def test_started_on_the_health_api_and_completed_in_the_panel(self) -> None:
+        status, started = self._v1("start")
+        self.assertEqual(status, 200, started)
+        self.assertIn(self.rid, self.coord.paused)
+        self.assertFalse(self.coord.robots[self.rid].available)
+        self.assertTrue(self._v1_in_maintenance())
+        self.assertTrue(self.twin.maintenance.is_in_maintenance(self.rid))
+
+        status, completed = self._v2("complete")
+        self.assertEqual(status, 200, completed)
+        self.assertNotIn(self.rid, self.coord.paused)
+        self.assertTrue(self.coord.robots[self.rid].available)
+        self.assertFalse(self._v1_in_maintenance())
+        self.assertFalse(self.twin.maintenance.is_in_maintenance(self.rid))
+
+    def test_started_in_the_panel_and_completed_on_the_health_api(self) -> None:
+        status, started = self._v2("start")
+        self.assertEqual(status, 200, started)
+        self.assertIn(self.rid, self.coord.paused)
+        self.assertFalse(self.coord.robots[self.rid].available)
+        self.assertTrue(self._v1_in_maintenance())
+
+        status, completed = self._v1("complete")
+        self.assertEqual(status, 200, completed)
+        self.assertNotIn(self.rid, self.coord.paused)
+        self.assertTrue(self.coord.robots[self.rid].available)
+        self.assertFalse(self._v1_in_maintenance())
+
+    def test_a_second_start_from_the_other_page_is_refused(self) -> None:
+        status, _ = self._v1("start")
+        self.assertEqual(status, 200)
+        history = list(self.coord.maintenance.history)
+
+        status, second = self._v2("start")
+        self.assertEqual(status, 409, second)
+        self.assertIn("already in maintenance", second["error"]["detail"])
+        self.assertEqual(list(self.coord.maintenance.history), history)
+
+    def test_a_pause_that_was_there_before_the_bay_survives_a_completion_from_the_other_page(
+        self,
+    ) -> None:
+        self.coord.pause_robot(self.rid)
+        status, _ = self._v1("start")
+        self.assertEqual(status, 200)
+        status, _ = self._v2("complete")
+        self.assertEqual(status, 200)
+        self.assertIn(self.rid, self.coord.paused)
+
+
 if __name__ == "__main__":
     unittest.main()
